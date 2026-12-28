@@ -3,7 +3,7 @@ import { ChatResponseData, HealthResponse, PromptMode } from '../types/chat';
 function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim();
   if (configured) {
-    return configured.replace(/\/+$/, '');
+    return configured.replace(/\/+$/, '').replace(/\/api$/i, '');
   }
   if (import.meta.env.DEV) {
     return 'http://localhost:5000';
@@ -26,18 +26,36 @@ interface ApiSuccessBody<T> {
   data: T;
 }
 
+const HEALTH_CHECK_TIMEOUT_MS = 15000;
+
 export async function checkHealth(signal?: AbortSignal): Promise<HealthResponse> {
   const baseUrl = getApiBaseUrl();
-  const response = await fetch(`${baseUrl}/api/health`, {
-    method: 'GET',
-    signal,
-  });
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => timeoutController.abort(), HEALTH_CHECK_TIMEOUT_MS);
 
-  if (!response.ok) {
-    throw new Error('Backend health check failed.');
+  const onCallerAbort = () => timeoutController.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  try {
+    const response = await fetch(`${baseUrl}/api/health`, {
+      method: 'GET',
+      signal: timeoutController.signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(`Backend health check failed with status ${response.status}.`);
+    }
+
+    const data = (await response.json()) as HealthResponse;
+    if (!data || data.success !== true || data.status !== 'healthy') {
+      throw new Error('Backend reported an unhealthy status.');
+    }
+
+    return data;
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onCallerAbort);
   }
-
-  return (await response.json()) as HealthResponse;
 }
 
 export async function sendChatMessage(

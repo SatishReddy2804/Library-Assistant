@@ -37,7 +37,9 @@ export function App() {
         }
       })
       .catch(() => {
-        setStatus('offline');
+        if (!controller.signal.aborted) {
+          setStatus('offline');
+        }
       });
 
     return () => controller.abort();
