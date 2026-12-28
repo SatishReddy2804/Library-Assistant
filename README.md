@@ -153,7 +153,7 @@ Edit `backend/.env` and set your `GEMINI_API_KEY`:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.8-flash
 PORT=5000
 NODE_ENV=development
 FRONTEND_URL=http://localhost:5173
@@ -198,7 +198,7 @@ Open `http://localhost:5173` in your browser.
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | Yes | — | Google Gemini API secret key (backend-only) |
-| `GEMINI_MODEL` | No | `gemini-2.5-flash` | Gemini model supporting JSON schema structured outputs |
+| `GEMINI_MODEL` | No | `gemini-3.8-flash` | Gemini model supporting JSON schema structured outputs |
 | `PORT` | No | `5000` | HTTP server port (Render injects this automatically) |
 | `NODE_ENV` | No | `development` | `development`, `production`, or `test` |
 | `FRONTEND_URL` | Yes (prod) | `http://localhost:5173` | Allowed CORS origin(s), comma-separated |
@@ -301,7 +301,7 @@ This repository includes [`render.yaml`](render.yaml) configured for a Render We
 In the Render Dashboard, set these environment variables:
 - `NODE_ENV` = `production`
 - `GEMINI_API_KEY` = `your-gemini-api-key`
-- `GEMINI_MODEL` = `gemini-2.5-flash`
+- `GEMINI_MODEL` = `gemini-3.8-flash`
 - `FRONTEND_URL` = `https://your-site.netlify.app` (set after deploying Netlify, then redeploy/update)
 
 ### Frontend Deployment on Netlify

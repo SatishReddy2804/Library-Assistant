@@ -38,7 +38,17 @@ export interface GeminiClientLike {
 interface ParsedApiErrorDetails {
   reason?: string;
   statusText?: string;
+  message?: string;
+  requestId?: string;
   retryDelayMs?: number;
+}
+
+function sanitizeErrorMessage(message: string): string {
+  // Never leak API keys or Bearer tokens in logs
+  return message
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .slice(0, 300);
 }
 
 function parseGeminiErrorDetails(message: string): ParsedApiErrorDetails {
@@ -55,14 +65,19 @@ function parseGeminiErrorDetails(message: string): ParsedApiErrorDetails {
           details?: Array<{
             reason?: string;
             retryDelay?: string;
+            metadata?: { requestId?: string };
           }>;
         };
       };
       result.statusText = parsed.error?.status;
+      result.message = parsed.error?.message;
       const details = parsed.error?.details ?? [];
       for (const detail of details) {
         if (detail.reason && !result.reason) {
           result.reason = detail.reason;
+        }
+        if (detail.metadata?.requestId && !result.requestId) {
+          result.requestId = detail.metadata.requestId;
         }
         if (detail.retryDelay && !result.retryDelayMs) {
           const match = detail.retryDelay.match(/^(\d+(?:\.\d+)?)s$/i);
@@ -136,8 +151,10 @@ function logUpstreamError(error: ApiError, attempt: number): void {
     model: env.GEMINI_MODEL,
     attempt,
     status: error.status ?? null,
-    statusText: details.statusText ?? null,
+    code: details.statusText ?? null,
     reason: details.reason ?? null,
+    requestId: details.requestId ?? null,
+    message: sanitizeErrorMessage(details.message ?? error.message),
   });
 }
 

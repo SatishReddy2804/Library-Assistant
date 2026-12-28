@@ -2,6 +2,7 @@ import { ApiError } from '@google/genai';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { normalizeGeminiModel } from '../src/config/env.js';
 import { PromptMode } from '../src/config/libraryRules.js';
 import { buildPromptMessages, ChatPromptMessage } from '../src/prompts/systemPrompt.js';
 import { AIProvider } from '../src/services/aiProvider.js';
@@ -318,6 +319,12 @@ describe('GeminiService Prompt Mapping, Error Classification & Bounded Retries',
       status,
     });
   }
+
+  it('normalizes GEMINI_MODEL values by stripping quotes, whitespace, and models/ prefix', () => {
+    expect(normalizeGeminiModel('gemini-3.8-flash')).toBe('gemini-3.8-flash');
+    expect(normalizeGeminiModel('models/gemini-3.8-flash')).toBe('gemini-3.8-flash');
+    expect(normalizeGeminiModel('  "models/gemini-3.5-flash-lite"  ')).toBe('gemini-3.5-flash-lite');
+  });
 
   it('passes systemInstruction and few-shot contents accurately to @google/genai', async () => {
     const generateMock = vi.fn().mockResolvedValue({
