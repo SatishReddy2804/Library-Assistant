@@ -1,11 +1,11 @@
-import OpenAI from 'openai';
+import { ApiError } from '@google/genai';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { PromptMode } from '../src/config/libraryRules.js';
 import { buildPromptMessages, ChatPromptMessage } from '../src/prompts/systemPrompt.js';
 import { AIProvider } from '../src/services/aiProvider.js';
-import { OpenAIClientLike, OpenAIService } from '../src/services/openaiService.js';
+import { GeminiClientLike, GeminiService } from '../src/services/geminiService.js';
 import { countWords } from '../src/utils/wordCount.js';
 import { validateAndGuardAIResponse } from '../src/validators/chatValidator.js';
 
@@ -294,32 +294,75 @@ describe('API Endpoints (/api/health and /api/chat)', () => {
   });
 });
 
-describe('OpenAIService Error Classification & Bounded Retries', () => {
+describe('GeminiService Prompt Mapping, Error Classification & Bounded Retries', () => {
   const noOpSleep = async () => {};
 
-  function makeOpenAIError(
-    status: number | undefined,
-    body: { code?: string; type?: string; message?: string },
-    headers: Record<string, string> = {}
-  ): InstanceType<typeof OpenAI.APIError> {
-    return OpenAI.APIError.generate(
+  function makeGeminiApiError(
+    status: number,
+    payload: {
+      status?: string;
+      message?: string;
+      details?: Array<{ reason?: string; retryDelay?: string }>;
+    }
+  ): ApiError {
+    const serialized = JSON.stringify({
+      error: {
+        code: status,
+        message: payload.message ?? 'Gemini API error',
+        status: payload.status ?? 'UNKNOWN',
+        details: payload.details ?? [],
+      },
+    });
+    return new ApiError({
+      message: serialized,
       status,
-      { error: body },
-      body.message,
-      headers as unknown as Headers
-    );
+    });
   }
 
-  it('classifies 429 insufficient_quota as AI_INSUFFICIENT_QUOTA (503) without retrying', async () => {
-    const createMock = vi.fn().mockRejectedValue(
-      makeOpenAIError(429, {
-        code: 'insufficient_quota',
-        type: 'insufficient_quota',
+  it('passes systemInstruction and few-shot contents accurately to @google/genai', async () => {
+    const generateMock = vi.fn().mockResolvedValue({
+      text: JSON.stringify({
+        label: 'Renewal',
+        reply: 'Yes. You may request a book renewal through the library portal.',
+        unsupported_details: [],
+        is_supported: true,
+      }),
+    });
+
+    const service = new GeminiService(
+      { models: { generateContent: generateMock } } as unknown as GeminiClientLike,
+      noOpSleep
+    );
+    const geminiApp = createApp(service);
+
+    const res = await request(geminiApp)
+      .post('/api/chat')
+      .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.label).toBe('Renewal');
+    expect(generateMock).toHaveBeenCalledTimes(1);
+
+    const callArg = generateMock.mock.calls[0][0];
+    expect(callArg.config.systemInstruction).toContain('College Library Help Assistant');
+    expect(callArg.config.responseMimeType).toBe('application/json');
+    expect(callArg.contents.length).toBeGreaterThan(1); // few-shot examples + user message
+    expect(callArg.contents[callArg.contents.length - 1]).toEqual({
+      role: 'user',
+      parts: [{ text: 'Can I renew my book?' }],
+    });
+  });
+
+  it('classifies 429 quota exhaustion as AI_INSUFFICIENT_QUOTA (503) without retrying', async () => {
+    const generateMock = vi.fn().mockRejectedValue(
+      makeGeminiApiError(429, {
+        status: 'RESOURCE_EXHAUSTED',
         message: 'You exceeded your current quota, please check your plan and billing details.',
+        details: [{ reason: 'QUOTA_EXCEEDED' }],
       })
     );
-    const service = new OpenAIService(
-      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+    const service = new GeminiService(
+      { models: { generateContent: generateMock } } as unknown as GeminiClientLike,
       noOpSleep
     );
     const errorApp = createApp(service);
@@ -328,65 +371,58 @@ describe('OpenAIService Error Classification & Bounded Retries', () => {
       .post('/api/chat')
       .send({ message: 'Can I renew my book?', mode: 'few-shot' });
 
-    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(generateMock).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe('AI_INSUFFICIENT_QUOTA');
   });
 
-  it('retries transient 429 rate_limit_exceeded respecting Retry-After and succeeds if recovered', async () => {
+  it('retries transient 429 rate limit respecting retryDelay and succeeds if recovered', async () => {
     const sleepMock = vi.fn().mockResolvedValue(undefined);
-    const createMock = vi
+    const generateMock = vi
       .fn()
       .mockRejectedValueOnce(
-        makeOpenAIError(
-          429,
-          { code: 'rate_limit_exceeded', type: 'requests', message: 'Rate limit reached' },
-          { 'retry-after': '1' }
-        )
+        makeGeminiApiError(429, {
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'Rate limit exceeded. Please retry in 2s.',
+          details: [{ retryDelay: '2s' }],
+        })
       )
       .mockResolvedValueOnce({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                label: 'Renewal',
-                reply: 'Yes. You may request a book renewal through the library portal.',
-                unsupported_details: [],
-                is_supported: true,
-              }),
-            },
-          },
-        ],
+        text: JSON.stringify({
+          label: 'Fine',
+          reply: 'Please check with library staff for your fine amount.',
+          unsupported_details: [],
+          is_supported: true,
+        }),
       });
 
-    const service = new OpenAIService(
-      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+    const service = new GeminiService(
+      { models: { generateContent: generateMock } } as unknown as GeminiClientLike,
       sleepMock
     );
     const retryApp = createApp(service);
 
     const res = await request(retryApp)
       .post('/api/chat')
-      .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+      .send({ message: 'How much is my fine?', mode: 'few-shot' });
 
-    expect(createMock).toHaveBeenCalledTimes(2);
-    expect(sleepMock).toHaveBeenCalledWith(1000);
+    expect(generateMock).toHaveBeenCalledTimes(2);
+    expect(sleepMock).toHaveBeenCalledWith(2000);
     expect(res.status).toBe(200);
-    expect(res.body.data.label).toBe('Renewal');
+    expect(res.body.data.label).toBe('Fine');
   });
 
   it('returns 429 AI_RATE_LIMITED after bounded retries are exhausted for transient rate limits', async () => {
     const sleepMock = vi.fn().mockResolvedValue(undefined);
-    const createMock = vi.fn().mockRejectedValue(
-      makeOpenAIError(429, {
-        code: 'rate_limit_exceeded',
-        type: 'tokens',
-        message: 'Rate limit reached for TPM',
+    const generateMock = vi.fn().mockRejectedValue(
+      makeGeminiApiError(429, {
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'Too many requests per minute.',
       })
     );
 
-    const service = new OpenAIService(
-      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+    const service = new GeminiService(
+      { models: { generateContent: generateMock } } as unknown as GeminiClientLike,
       sleepMock
     );
     const rateLimitedApp = createApp(service);
@@ -395,44 +431,69 @@ describe('OpenAIService Error Classification & Bounded Retries', () => {
       .post('/api/chat')
       .send({ message: 'Can I renew my book?', mode: 'few-shot' });
 
-    expect(createMock).toHaveBeenCalledTimes(3); // 1 initial + 2 retries
+    expect(generateMock).toHaveBeenCalledTimes(3); // 1 initial + 2 retries
     expect(sleepMock).toHaveBeenCalledTimes(2);
     expect(res.status).toBe(429);
     expect(res.body.error.code).toBe('AI_RATE_LIMITED');
   });
 
-  it('distinguishes 401 auth errors, 404 model access errors, 503 outages, and timeouts', async () => {
+  it('distinguishes invalid API key, permission denied, model unavailable, provider outage, network failure, and timeout', async () => {
     const cases: Array<{
-      err: InstanceType<typeof OpenAI.APIError>;
+      err: Error;
       expectedStatus: number;
       expectedCode: string;
     }> = [
       {
-        err: makeOpenAIError(401, { code: 'invalid_api_key', message: 'Invalid API key' }),
+        err: makeGeminiApiError(400, {
+          status: 'INVALID_ARGUMENT',
+          message: 'API key not valid. Please pass a valid API key.',
+          details: [{ reason: 'API_KEY_INVALID' }],
+        }),
         expectedStatus: 503,
         expectedCode: 'AI_AUTH_ERROR',
       },
       {
-        err: makeOpenAIError(404, { code: 'model_not_found', message: 'Model not found' }),
+        err: makeGeminiApiError(403, {
+          status: 'PERMISSION_DENIED',
+          message: 'Permission denied on resource.',
+        }),
+        expectedStatus: 503,
+        expectedCode: 'AI_PERMISSION_DENIED',
+      },
+      {
+        err: makeGeminiApiError(404, {
+          status: 'NOT_FOUND',
+          message: 'Model gemini-unknown is not found.',
+        }),
         expectedStatus: 503,
         expectedCode: 'AI_MODEL_ACCESS_ERROR',
       },
       {
-        err: makeOpenAIError(503, { code: 'server_error', message: 'Service unavailable' }),
+        err: makeGeminiApiError(503, {
+          status: 'UNAVAILABLE',
+          message: 'The model is currently overloaded.',
+        }),
         expectedStatus: 502,
         expectedCode: 'AI_PROVIDER_UNAVAILABLE',
       },
       {
-        err: new OpenAI.APIConnectionTimeoutError({ message: 'Request timed out' }),
+        err: new TypeError('fetch failed'),
+        expectedStatus: 502,
+        expectedCode: 'AI_PROVIDER_UNAVAILABLE',
+      },
+      {
+        err: Object.assign(new Error('The operation was aborted due to timeout'), {
+          name: 'AbortError',
+        }),
         expectedStatus: 504,
         expectedCode: 'AI_TIMEOUT',
       },
     ];
 
     for (const testCase of cases) {
-      const createMock = vi.fn().mockRejectedValue(testCase.err);
-      const service = new OpenAIService(
-        { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+      const generateMock = vi.fn().mockRejectedValue(testCase.err);
+      const service = new GeminiService(
+        { models: { generateContent: generateMock } } as unknown as GeminiClientLike,
         noOpSleep
       );
       const testApp = createApp(service);
@@ -441,7 +502,7 @@ describe('OpenAIService Error Classification & Bounded Retries', () => {
         .post('/api/chat')
         .send({ message: 'Can I renew my book?', mode: 'few-shot' });
 
-      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(generateMock).toHaveBeenCalledTimes(1);
       expect(res.status).toBe(testCase.expectedStatus);
       expect(res.body.error.code).toBe(testCase.expectedCode);
     }

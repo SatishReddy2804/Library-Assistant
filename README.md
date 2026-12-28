@@ -10,7 +10,7 @@ College students frequently ask repetitive questions about book renewals, overdu
 
 - **Intent Classification**: Automatically categorizes student messages into `Renewal`, `Fine`, or `Other`.
 - **Strict Policy Grounding**: Constrains the AI model to a single source of truth (the official library rules) and keeps every reply under 30 words.
-- **Hallucination Prevention & Verification**: Uses OpenAI Structured Outputs (`json_schema`), Zod schema validation, and deterministic regex guardrails to detect and block invented fine amounts, renewal periods, or opening hours.
+- **Hallucination Prevention & Verification**: Uses Google Gemini Structured Outputs (`responseSchema`), Zod schema validation, and deterministic regex guardrails to detect and block invented fine amounts, renewal periods, or opening hours.
 - **Zero-Shot & Few-Shot Prompting**: Lets users switch interactively between `few-shot` (with representative examples) and `zero-shot` (instructions only) prompting modes.
 
 ---
@@ -46,7 +46,7 @@ When a student asks about unavailable information, the assistant explicitly stat
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
 - **Backend**: Node.js, Express, TypeScript, Zod, Helmet, CORS, `express-rate-limit`
-- **AI Integration**: OpenAI Node SDK (`chat.completions.create` with `json_schema` structured output)
+- **AI Integration**: Google GenAI SDK (`@google/genai` with `responseSchema` structured output)
 - **Testing**: Vitest, Supertest
 - **Deployment**: Render (Backend Web Service), Netlify (Frontend Static Site)
 
@@ -62,12 +62,12 @@ When a student asks about unavailable information, the assistant explicitly stat
                                                                       |
                                                       1. Zod Request Validation
                                                       2. Prompt Builder (Zero/Few-shot)
-                                                      3. OpenAI Structured Output
+                                                      3. Gemini Structured Output
                                                       4. Schema + Hallucination Guardrail
                                                                       |
                                                                       v
                                                      +----------------------------------+
-                                                     |           OpenAI API             |
+                                                     |        Google Gemini API         |
                                                      +----------------------------------+
 ```
 
@@ -94,7 +94,7 @@ Library Assistant/
 │   │   ├── services/
 │   │   │   ├── aiProvider.ts       # Provider-agnostic AI interface & errors
 │   │   │   ├── chatService.ts      # Core orchestration
-│   │   │   └── openaiService.ts    # OpenAI SDK structured output client
+│   │   │   └── geminiService.ts    # Google Gemini SDK structured output client
 │   │   ├── utils/
 │   │   │   └── wordCount.ts        # Word-count enforcement (<30 words)
 │   │   ├── validators/
@@ -139,7 +139,7 @@ Library Assistant/
 
 ### Prerequisites
 - Node.js `>= 20.0.0`
-- An OpenAI API key
+- A Google AI Studio Gemini API key
 
 ### 1. Backend Setup
 
@@ -149,11 +149,11 @@ npm install
 cp .env.example .env
 ```
 
-Edit `backend/.env` and set your `OPENAI_API_KEY`:
+Edit `backend/.env` and set your `GEMINI_API_KEY`:
 
 ```env
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o-mini
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-2.5-flash
 PORT=5000
 NODE_ENV=development
 FRONTEND_URL=http://localhost:5173
@@ -197,12 +197,12 @@ Open `http://localhost:5173` in your browser.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `OPENAI_API_KEY` | Yes | — | OpenAI API secret key (backend-only) |
-| `OPENAI_MODEL` | No | `gpt-4o-mini` | OpenAI model supporting JSON schema structured outputs |
+| `GEMINI_API_KEY` | Yes | — | Google Gemini API secret key (backend-only) |
+| `GEMINI_MODEL` | No | `gemini-2.5-flash` | Gemini model supporting JSON schema structured outputs |
 | `PORT` | No | `5000` | HTTP server port (Render injects this automatically) |
 | `NODE_ENV` | No | `development` | `development`, `production`, or `test` |
 | `FRONTEND_URL` | Yes (prod) | `http://localhost:5173` | Allowed CORS origin(s), comma-separated |
-| `REQUEST_TIMEOUT_MS` | No | `15000` | OpenAI request timeout in milliseconds |
+| `REQUEST_TIMEOUT_MS` | No | `15000` | Gemini request timeout in milliseconds |
 | `RATE_LIMIT_WINDOW_MS` | No | `60000` | Rate limit window in milliseconds |
 | `RATE_LIMIT_MAX_REQUESTS` | No | `30` | Max `/api/chat` requests per IP per window |
 
@@ -212,7 +212,7 @@ Open `http://localhost:5173` in your browser.
 | --- | --- | --- | --- |
 | `VITE_API_BASE_URL` | Yes (prod) | `http://localhost:5000` (dev) | Base URL of the deployed backend API (no trailing slash) |
 
-> **Security Note**: Never place `OPENAI_API_KEY` in `frontend/.env` or Netlify environment variables.
+> **Security Note**: Never place `GEMINI_API_KEY` in `frontend/.env` or Netlify environment variables.
 
 ---
 
@@ -220,7 +220,7 @@ Open `http://localhost:5173` in your browser.
 
 ### `GET /api/health`
 
-Checks whether the backend server is running and whether `OPENAI_API_KEY` is configured.
+Checks whether the backend server is running and whether `GEMINI_API_KEY` is configured.
 
 **Response (`200 OK`)**:
 ```json
@@ -300,8 +300,8 @@ This repository includes [`render.yaml`](render.yaml) configured for a Render We
 
 In the Render Dashboard, set these environment variables:
 - `NODE_ENV` = `production`
-- `OPENAI_API_KEY` = `your-openai-api-key`
-- `OPENAI_MODEL` = `gpt-4o-mini`
+- `GEMINI_API_KEY` = `your-gemini-api-key`
+- `GEMINI_MODEL` = `gemini-2.5-flash`
 - `FRONTEND_URL` = `https://your-site.netlify.app` (set after deploying Netlify, then redeploy/update)
 
 ### Frontend Deployment on Netlify
@@ -318,7 +318,7 @@ In the Netlify Dashboard (**Site configuration -> Environment variables**), set:
 
 ## Screenshots
 
-_Add screenshots of the desktop and mobile chat interface here after deploying or running locally with an OpenAI API key._
+_Add screenshots of the desktop and mobile chat interface here after deploying or running locally with a Gemini API key._
 
 ---
 
@@ -326,4 +326,4 @@ _Add screenshots of the desktop and mobile chat interface here after deploying o
 
 - **Single-Turn Context**: Each request is evaluated independently against the official library rules without multi-turn conversation memory.
 - **Static Ruleset**: Library policies are defined in `backend/src/config/libraryRules.ts`; updating policies requires editing that file and redeploying.
-- **External AI Dependency**: Live AI classification requires a valid `OPENAI_API_KEY` with available quota.
+- **External AI Dependency**: Live AI classification requires a valid `GEMINI_API_KEY` with available quota.

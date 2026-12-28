@@ -4,8 +4,8 @@ import { z } from 'zod';
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
-  OPENAI_API_KEY: z.string().optional().default(''),
-  OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
   REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),

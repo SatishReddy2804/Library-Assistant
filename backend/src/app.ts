@@ -7,7 +7,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createChatRouter } from './routes/chatRoutes.js';
 import { AIProvider } from './services/aiProvider.js';
 import { ChatService } from './services/chatService.js';
-import { OpenAIService } from './services/openaiService.js';
+import { GeminiService } from './services/geminiService.js';
 
 const NETLIFY_ORIGIN_REGEX = /^https:\/\/[a-z0-9-]+(?:--[a-z0-9-]+)*\.netlify\.app$/i;
 
@@ -42,7 +42,7 @@ export function createApp(customProvider?: AIProvider): Express {
 
   app.use(express.json({ limit: '16kb' }));
 
-  const aiProvider = customProvider ?? new OpenAIService();
+  const aiProvider = customProvider ?? new GeminiService();
   const chatService = new ChatService(aiProvider);
   const chatController = new ChatController(chatService);
 

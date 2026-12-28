@@ -8,8 +8,8 @@ export class ChatController {
 
   getHealth = (_req: Request, res: Response): void => {
     const isAiConfigured =
-      Boolean(env.OPENAI_API_KEY.trim()) &&
-      env.OPENAI_API_KEY.trim() !== 'your_openai_api_key_here';
+      Boolean(env.GEMINI_API_KEY.trim()) &&
+      env.GEMINI_API_KEY.trim() !== 'your_gemini_api_key_here';
 
     res.status(200).json({
       success: true,

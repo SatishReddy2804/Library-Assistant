@@ -1,7 +1,7 @@
 {
   "name": "library-help-assistant-backend",
   "version": "1.0.0",
-  "description": "AI-powered College Library Help Assistant backend with OpenAI structured outputs, zero-shot and few-shot prompting.",
+  "description": "AI-powered College Library Help Assistant backend with Google Gemini structured outputs, zero-shot and few-shot prompting.",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -12,12 +12,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
-    "openai": "^4.85.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
