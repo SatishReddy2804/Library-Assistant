@@ -9,6 +9,8 @@ import { AIProvider } from './services/aiProvider.js';
 import { ChatService } from './services/chatService.js';
 import { OpenAIService } from './services/openaiService.js';
 
+const NETLIFY_ORIGIN_REGEX = /^https:\/\/[a-z0-9-]+(?:--[a-z0-9-]+)*\.netlify\.app$/i;
+
 export function createApp(customProvider?: AIProvider): Express {
   const app = express();
 
@@ -22,14 +24,16 @@ export function createApp(customProvider?: AIProvider): Express {
           callback(null, true);
           return;
         }
+        const normalizedOrigin = origin.replace(/\/+$/, '');
         if (
           env.ALLOWED_ORIGINS.includes('*') ||
-          env.ALLOWED_ORIGINS.includes(origin)
+          env.ALLOWED_ORIGINS.includes(normalizedOrigin) ||
+          NETLIFY_ORIGIN_REGEX.test(normalizedOrigin)
         ) {
           callback(null, true);
           return;
         }
-        callback(new Error('Origin not allowed by CORS'));
+        callback(null, false);
       },
       methods: ['GET', 'POST', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],

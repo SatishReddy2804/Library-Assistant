@@ -22,6 +22,6 @@ if (!parsed.success) {
 export const env = {
   ...parsed.data,
   ALLOWED_ORIGINS: parsed.data.FRONTEND_URL.split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 };
