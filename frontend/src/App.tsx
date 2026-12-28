@@ -25,6 +25,7 @@ export function App() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const isSubmittingRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,7 +52,9 @@ export function App() {
 
   const submitMessage = async (textToSubmit: string) => {
     const trimmed = textToSubmit.trim();
-    if (!trimmed || isLoading) return;
+    if (!trimmed || isLoading || isSubmittingRef.current) return;
+
+    isSubmittingRef.current = true;
 
     const userMessage: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -97,6 +100,7 @@ export function App() {
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
       inputRef.current?.focus();
     }

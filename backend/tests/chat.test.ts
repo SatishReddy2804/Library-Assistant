@@ -1,9 +1,11 @@
+import OpenAI from 'openai';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { PromptMode } from '../src/config/libraryRules.js';
 import { buildPromptMessages, ChatPromptMessage } from '../src/prompts/systemPrompt.js';
 import { AIProvider } from '../src/services/aiProvider.js';
+import { OpenAIClientLike, OpenAIService } from '../src/services/openaiService.js';
 import { countWords } from '../src/utils/wordCount.js';
 import { validateAndGuardAIResponse } from '../src/validators/chatValidator.js';
 
@@ -289,5 +291,159 @@ describe('API Endpoints (/api/health and /api/chat)', () => {
     expect(res.status).toBe(502);
     expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('INVALID_AI_RESPONSE');
+  });
+});
+
+describe('OpenAIService Error Classification & Bounded Retries', () => {
+  const noOpSleep = async () => {};
+
+  function makeOpenAIError(
+    status: number | undefined,
+    body: { code?: string; type?: string; message?: string },
+    headers: Record<string, string> = {}
+  ): InstanceType<typeof OpenAI.APIError> {
+    return OpenAI.APIError.generate(
+      status,
+      { error: body },
+      body.message,
+      headers as unknown as Headers
+    );
+  }
+
+  it('classifies 429 insufficient_quota as AI_INSUFFICIENT_QUOTA (503) without retrying', async () => {
+    const createMock = vi.fn().mockRejectedValue(
+      makeOpenAIError(429, {
+        code: 'insufficient_quota',
+        type: 'insufficient_quota',
+        message: 'You exceeded your current quota, please check your plan and billing details.',
+      })
+    );
+    const service = new OpenAIService(
+      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+      noOpSleep
+    );
+    const errorApp = createApp(service);
+
+    const res = await request(errorApp)
+      .post('/api/chat')
+      .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('AI_INSUFFICIENT_QUOTA');
+  });
+
+  it('retries transient 429 rate_limit_exceeded respecting Retry-After and succeeds if recovered', async () => {
+    const sleepMock = vi.fn().mockResolvedValue(undefined);
+    const createMock = vi
+      .fn()
+      .mockRejectedValueOnce(
+        makeOpenAIError(
+          429,
+          { code: 'rate_limit_exceeded', type: 'requests', message: 'Rate limit reached' },
+          { 'retry-after': '1' }
+        )
+      )
+      .mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                label: 'Renewal',
+                reply: 'Yes. You may request a book renewal through the library portal.',
+                unsupported_details: [],
+                is_supported: true,
+              }),
+            },
+          },
+        ],
+      });
+
+    const service = new OpenAIService(
+      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+      sleepMock
+    );
+    const retryApp = createApp(service);
+
+    const res = await request(retryApp)
+      .post('/api/chat')
+      .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+
+    expect(createMock).toHaveBeenCalledTimes(2);
+    expect(sleepMock).toHaveBeenCalledWith(1000);
+    expect(res.status).toBe(200);
+    expect(res.body.data.label).toBe('Renewal');
+  });
+
+  it('returns 429 AI_RATE_LIMITED after bounded retries are exhausted for transient rate limits', async () => {
+    const sleepMock = vi.fn().mockResolvedValue(undefined);
+    const createMock = vi.fn().mockRejectedValue(
+      makeOpenAIError(429, {
+        code: 'rate_limit_exceeded',
+        type: 'tokens',
+        message: 'Rate limit reached for TPM',
+      })
+    );
+
+    const service = new OpenAIService(
+      { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+      sleepMock
+    );
+    const rateLimitedApp = createApp(service);
+
+    const res = await request(rateLimitedApp)
+      .post('/api/chat')
+      .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+
+    expect(createMock).toHaveBeenCalledTimes(3); // 1 initial + 2 retries
+    expect(sleepMock).toHaveBeenCalledTimes(2);
+    expect(res.status).toBe(429);
+    expect(res.body.error.code).toBe('AI_RATE_LIMITED');
+  });
+
+  it('distinguishes 401 auth errors, 404 model access errors, 503 outages, and timeouts', async () => {
+    const cases: Array<{
+      err: InstanceType<typeof OpenAI.APIError>;
+      expectedStatus: number;
+      expectedCode: string;
+    }> = [
+      {
+        err: makeOpenAIError(401, { code: 'invalid_api_key', message: 'Invalid API key' }),
+        expectedStatus: 503,
+        expectedCode: 'AI_AUTH_ERROR',
+      },
+      {
+        err: makeOpenAIError(404, { code: 'model_not_found', message: 'Model not found' }),
+        expectedStatus: 503,
+        expectedCode: 'AI_MODEL_ACCESS_ERROR',
+      },
+      {
+        err: makeOpenAIError(503, { code: 'server_error', message: 'Service unavailable' }),
+        expectedStatus: 502,
+        expectedCode: 'AI_PROVIDER_UNAVAILABLE',
+      },
+      {
+        err: new OpenAI.APIConnectionTimeoutError({ message: 'Request timed out' }),
+        expectedStatus: 504,
+        expectedCode: 'AI_TIMEOUT',
+      },
+    ];
+
+    for (const testCase of cases) {
+      const createMock = vi.fn().mockRejectedValue(testCase.err);
+      const service = new OpenAIService(
+        { chat: { completions: { create: createMock } } } as unknown as OpenAIClientLike,
+        noOpSleep
+      );
+      const testApp = createApp(service);
+
+      const res = await request(testApp)
+        .post('/api/chat')
+        .send({ message: 'Can I renew my book?', mode: 'few-shot' });
+
+      expect(createMock).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(testCase.expectedStatus);
+      expect(res.body.error.code).toBe(testCase.expectedCode);
+    }
   });
 });
