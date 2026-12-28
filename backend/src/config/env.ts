@@ -1,0 +1,27 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().int().positive().default(5000),
+  OPENAI_API_KEY: z.string().optional().default(''),
+  OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+  FRONTEND_URL: z.string().default('http://localhost:5173'),
+  REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(30),
+});
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+export const env = {
+  ...parsed.data,
+  ALLOWED_ORIGINS: parsed.data.FRONTEND_URL.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+};
